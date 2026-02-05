@@ -9,8 +9,13 @@ const doctorSchema = new mongoose.Schema({
   specialty: { type: String, required: true },
   licenseNumber: { type: String, required: true, unique: true },
   phoneNumber: { type: String, required: true },
-  role: { type: String, default: 'doctor' }
-});
+  role: { type: String, default: 'doctor' },
+  doctorRole: { type: String, enum: ['consultant', 'specialist', 'resident', 'junior'], default: 'specialist' },
+  // hierarchy
+  departmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Department' },
+  tier: { type: String, enum: ['head', 'sub', 'none'], default: 'none' },
+  supervisorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Doctor' },
+}, { timestamps: true });
 
 doctorSchema.pre('save', async function (next) {
   if (!this.isModified('password')) return next();

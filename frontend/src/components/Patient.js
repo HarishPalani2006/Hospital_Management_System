@@ -4,13 +4,12 @@ import { useNavigate } from 'react-router-dom';
 
 const Button = ({ children, variant = 'primary', className = '', ...props }) => (
   <button
-    className={`inline-flex items-center justify-center px-4 py-2 text-sm font-medium rounded-md shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 ${
-      variant === 'primary'
+    className={`inline-flex items-center justify-center px-4 py-2 text-sm font-medium rounded-md shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 ${variant === 'primary'
         ? 'text-white bg-blue-600 hover:bg-blue-700 focus:ring-blue-500'
         : variant === 'outline'
-        ? 'text-blue-600 border-blue-600 hover:bg-blue-50 focus:ring-blue-500'
-        : 'text-blue-600 border-blue-600 hover:bg-blue-50 focus:ring-blue-500'
-    } ${className}`}
+          ? 'text-blue-600 border-blue-600 hover:bg-blue-50 focus:ring-blue-500'
+          : 'text-blue-600 border-blue-600 hover:bg-blue-50 focus:ring-blue-500'
+      } ${className}`}
     {...props}
   >
     {children}
@@ -83,6 +82,9 @@ export default function PatientDashboard() {
   const [appointments, setAppointments] = useState([]);
   const [careTeam, setCareTeam] = useState([]);
   const [prescriptions, setPrescriptions] = useState([]);
+  const [recentActivity, setRecentActivity] = useState([]);
+  const [results, setResults] = useState({ labResults: [], imagingResults: [] });
+  const [showHistory, setShowHistory] = useState(true);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -91,6 +93,8 @@ export default function PatientDashboard() {
     fetchAppointments();
     fetchCareTeam();
     fetchPrescriptions();
+    fetchRecentActivity();
+    fetchResults();
   }, []);
 
   const fetchPatientProfile = async () => {
@@ -117,26 +121,42 @@ export default function PatientDashboard() {
     }
   };
 
-  const fetchDoctors = async () => {
+  const fetchResults = async () => {
     try {
       const token = localStorage.getItem('token');
       if (!token) {
         navigate('/login');
         return;
       }
-      const response = await fetch('http://localhost:5000/api/doctor/all', {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
+      const res = await fetch('http://localhost:5000/api/patient/results', {
+        headers: { 'Authorization': `Bearer ${token}` }
       });
+      if (res.ok) {
+        const data = await res.json();
+        setResults({
+          labResults: Array.isArray(data.labResults) ? data.labResults : [],
+          imagingResults: Array.isArray(data.imagingResults) ? data.imagingResults : [],
+        });
+      } else {
+        setResults({ labResults: [], imagingResults: [] });
+      }
+    } catch (e) {
+      setResults({ labResults: [], imagingResults: [] });
+    }
+  };
+
+  const fetchDoctors = async () => {
+    try {
+      // Public endpoint: head doctors only
+      const response = await fetch('http://localhost:5000/api/public/head-doctors');
       if (response.ok) {
         const data = await response.json();
         setDoctors(data);
       } else {
-        console.error('Failed to fetch doctors');
+        console.error('Failed to fetch head doctors');
       }
     } catch (error) {
-      console.error('Error fetching doctors:', error);
+      console.error('Error fetching head doctors:', error);
     }
   };
 
@@ -230,12 +250,35 @@ export default function PatientDashboard() {
     }
   };
 
+  const fetchRecentActivity = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) {
+        navigate('/login');
+        return;
+      }
+      const response = await fetch('http://localhost:5000/api/patient/recent-activity', {
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setRecentActivity(data);
+      } else {
+        console.error('Failed to fetch recent activity');
+      }
+    } catch (error) {
+      console.error('Error fetching recent activity:', error);
+    }
+  };
+
   const renderDashboard = () => (
     <>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <Card>
           <CardHeader icon={Calendar}>
-            <CardTitle className="text-sm font-medium">Today's Appointments</CardTitle>
+            <CardTitle className="text-sm font-medium">Upcoming Appointments</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
@@ -243,21 +286,21 @@ export default function PatientDashboard() {
             </div>
             {appointments.length > 0 ? (
               <p className="text-xs text-gray-500">
-                Next: Dr. {appointments[0].doctorId.firstName} {appointments[0].doctorId.lastName} at {appointments[0].time}
+                Next: Dr. {appointments[0]?.doctorId?.firstName || 'Unknown'} {appointments[0]?.doctorId?.lastName || ''} on {appointments[0]?.date ? new Date(appointments[0].date).toLocaleDateString() : '-'} at {appointments[0]?.time || '-'}
               </p>
             ) : (
               <p className="text-xs text-gray-500">
-                No appointments today
+                No upcoming appointments
               </p>
             )}
           </CardContent>
           <CardFooter className="p-2">
-            <Button 
-              variant="ghost" 
+            <Button
+              variant="ghost"
               className="w-full text-sm text-gray-500 hover:text-gray-900 transition-colors"
               onClick={() => setShowAppointments(!showAppointments)}
             >
-              {showAppointments ? "Hide" : "View"} Today's Appointments
+              {showAppointments ? "Hide" : "View"} Upcoming Appointments
               <ChevronDown className={`h-4 w-4 ml-2 transition-transform ${showAppointments ? "rotate-180" : ""}`} />
             </Button>
           </CardFooter>
@@ -268,18 +311,21 @@ export default function PatientDashboard() {
                   <div key={index} className="flex justify-between items-center py-2 border-t">
                     <div>
                       <p className="text-sm font-medium">
-                        Dr. {appointment.doctorId.firstName} {appointment.doctorId.lastName}
+                        Dr. {appointment?.doctorId?.firstName || 'Unknown'} {appointment?.doctorId?.lastName || ''}
                       </p>
                       <p className="text-xs text-gray-500">
                         {appointment.reason}
                       </p>
                     </div>
-                    <p className="text-sm">{appointment.time}</p>
+                    <div className="text-right">
+                      <p className="text-sm">{appointment?.date ? new Date(appointment.date).toLocaleDateString() : '-'}</p>
+                      <p className="text-sm">{appointment?.time || '-'}</p>
+                    </div>
                   </div>
                 ))
               ) : (
                 <p className="text-sm text-gray-500 text-center py-4">
-                  No appointments scheduled for today
+                  No upcoming appointments scheduled
                 </p>
               )}
             </div>
@@ -294,8 +340,8 @@ export default function PatientDashboard() {
             <p className="text-xs text-gray-500">Active prescriptions</p>
           </CardContent>
           <CardFooter className="p-2">
-            <Button 
-              variant="ghost" 
+            <Button
+              variant="ghost"
               className="w-full text-sm text-gray-500 hover:text-gray-900 transition-colors"
               onClick={() => setShowPrescriptions(!showPrescriptions)}
             >
@@ -312,7 +358,7 @@ export default function PatientDashboard() {
                     {prescription.dosage} - {prescription.frequency}
                   </p>
                   <p className="text-xs text-gray-500">
-                    Prescribed by: Dr. {prescription.doctorId.firstName} {prescription.doctorId.lastName}
+                    Prescribed by: Dr. {prescription?.doctorId?.firstName || 'Unknown'} {prescription?.doctorId?.lastName || ''}
                   </p>
                 </div>
               ))}
@@ -327,18 +373,20 @@ export default function PatientDashboard() {
           </CardHeader>
           <CardContent>
             <ul className="space-y-2">
-              <li className="flex items-center space-x-2">
-                <Clock className="h-4 w-4 text-blue-600" />
-                <span>Blood test results collected</span>
-              </li>
-              <li className="flex items-center space-x-2">
-                <User className="h-4 w-4 text-blue-600" />
-                <span>Appointment with Dr. Johnson completed</span>
-              </li>
-              <li className="flex items-center space-x-2">
-                <FileText className="h-4 w-4 text-blue-600" />
-                <span>New prescription added</span>
-              </li>
+              {recentActivity.length === 0 ? (
+                <li className="text-sm text-gray-500">No recent activity</li>
+              ) : (
+                recentActivity.slice(0, 3).map(item => (
+                  <li key={item._id} className="flex items-center space-x-2">
+                    {item.type === 'appointment' ? (
+                      <Clock className="h-4 w-4 text-blue-600" />
+                    ) : (
+                      <FileText className="h-4 w-4 text-blue-600" />
+                    )}
+                    <span className="text-sm">{item.message}</span>
+                  </li>
+                ))
+              )}
             </ul>
           </CardContent>
         </Card>
@@ -356,6 +404,111 @@ export default function PatientDashboard() {
               ))}
             </ul>
           </CardContent>
+        </Card>
+      </div>
+      {/* Patient History: prescriptions list + lab and imaging images */}
+      <div className="mt-8 grid grid-cols-1 gap-6">
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between w-full">
+              <CardTitle>Patient History</CardTitle>
+              <Button variant="outline" onClick={() => setShowHistory(s => !s)}>{showHistory ? 'Hide' : 'Show'}</Button>
+            </div>
+          </CardHeader>
+          {showHistory && (
+            <CardContent>
+              {/* Prescriptions list */}
+              <div className="mb-6">
+                <div className="text-sm font-semibold mb-2">Prescriptions ({prescriptions.length})</div>
+                {prescriptions.length === 0 ? (
+                  <div className="text-sm text-gray-500">No prescriptions found</div>
+                ) : (
+                  <ul className="text-sm divide-y rounded border">
+                    {prescriptions.map((p, idx) => (
+                      <li key={`${p._id}-${idx}`} className="p-2 flex items-center justify-between">
+                        <div>
+                          <div className="font-medium">{p.medication}</div>
+                          <div className="text-xs text-gray-600">{p.dosage} • {p.frequency}</div>
+                        </div>
+                        <div className="text-xs text-gray-500 text-right">
+                          {p?.doctorId ? (
+                            <span>Dr. {p.doctorId.firstName} {p.doctorId.lastName}</span>
+                          ) : (
+                            <span>—</span>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {/* Lab results and attachments */}
+              <div className="mb-6">
+                <div className="text-sm font-semibold mb-2">Lab Results</div>
+                {results.labResults.length === 0 ? (
+                  <div className="text-sm text-gray-500">No lab results</div>
+                ) : (
+                  <div className="space-y-4">
+                    {results.labResults.map(lab => {
+                      const displayStatus = lab.status || (lab.completedAt || lab.resultText ? 'completed' : 'pending');
+                      return (
+                        <div key={lab._id} className="border rounded p-3">
+                          <div className="text-sm font-medium mb-1 flex items-center justify-between">
+                            <span>{lab.testType}</span>
+                            <span className="text-xs text-gray-500">{new Date(lab.createdAt).toLocaleDateString()}</span>
+                          </div>
+                          <div className="text-xs text-gray-600 mb-2">Status: {displayStatus}{lab.priority ? ` • ${lab.priority}` : ''}</div>
+                          {displayStatus === 'completed' && (
+                            <div className="text-sm text-gray-800 mb-2"><span className="font-medium">Result:</span> {lab.resultText || '-'}
+                            </div>
+                          )}
+                          {Array.isArray(lab.attachments) && lab.attachments.length > 0 ? (
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                              {lab.attachments.map((att, i) => (
+                                <div key={`${lab._id}-att-${i}`} className="border rounded overflow-hidden">
+                                  <img src={att.url} alt={att.name || `lab-${i}`} className="w-full h-32 object-cover" />
+                                  <div className="px-2 py-1 text-xs truncate">{att.name || 'Attachment'}</div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="text-xs text-gray-500">No attachments</div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Imaging report images */}
+              <div>
+                <div className="text-sm font-semibold mb-2">Imaging Reports</div>
+                {results.imagingResults.filter(im => Array.isArray(im.reportImages) && im.reportImages.length > 0).length === 0 ? (
+                  <div className="text-sm text-gray-500">No imaging images</div>
+                ) : (
+                  <div className="space-y-4">
+                    {results.imagingResults.map(im => (
+                      <div key={im._id} className="border rounded p-3">
+                        <div className="text-sm font-medium mb-2">{im.modality?.toUpperCase()} {im.bodyPart ? `(${im.bodyPart})` : ''} <span className="text-xs text-gray-500">• {new Date(im.createdAt).toLocaleDateString()}</span></div>
+                        {Array.isArray(im.reportImages) && im.reportImages.length > 0 && (
+                          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                            {im.reportImages.map((img, i) => (
+                              <img key={`${im._id}-img-${i}`} src={img} alt={`imaging-${i}`} className="w-full h-32 object-cover rounded border" />
+                            ))}
+                          </div>
+                        )}
+                        {im.reportText && (
+                          <div className="mt-2 text-sm text-gray-700"><span className="font-medium">Report:</span> {im.reportText}</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </CardContent>
+          )}
         </Card>
       </div>
     </>
@@ -496,7 +649,7 @@ export default function PatientDashboard() {
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="doctorId">Select Doctor</Label>
+              <Label htmlFor="doctorId">Select Head Doctor</Label>
               <Select id="doctorId" name="doctorId" value={appointmentData.doctorId} onChange={handleInputChange}>
                 <option value="">Choose a doctor</option>
                 {doctors.map((doctor) => (
@@ -508,7 +661,7 @@ export default function PatientDashboard() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="date">Appointment Date</Label>
-              <Input id="date" name="date" type="date" value={appointmentData.date} onChange={handleInputChange}/>
+              <Input id="date" name="date" type="date" value={appointmentData.date} onChange={handleInputChange} />
             </div>
             <div className="space-y-2">
               <Label htmlFor="time">Preferred Time</Label>
@@ -521,7 +674,7 @@ export default function PatientDashboard() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="reason">Reason for Visit</Label>
-              <Input id="reason" name="reason" value={appointmentData.reason} onChange={handleInputChange} placeholder="Brief description of your concern"/>
+              <Input id="reason" name="reason" value={appointmentData.reason} onChange={handleInputChange} placeholder="Brief description of your concern" />
             </div>
             <Button type="submit" className="ml-auto">Book Appointment</Button>
           </form>

@@ -4,13 +4,12 @@ import { useNavigate } from 'react-router-dom';
 
 const Button = ({ children, variant = 'primary', className = '', ...props }) => (
   <button
-    className={`inline-flex items-center justify-center px-4 py-2 text-sm font-medium rounded-md shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 ${
-      variant === 'primary'
+    className={`inline-flex items-center justify-center px-4 py-2 text-sm font-medium rounded-md shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 ${variant === 'primary'
         ? 'text-white bg-blue-600 hover:bg-blue-700 focus:ring-blue-500'
         : variant === 'outline'
-        ? 'text-blue-600 border-blue-600 hover:bg-blue-50 focus:ring-blue-500'
-        : 'text-blue-600 border-blue-600 hover:bg-blue-50 focus:ring-blue-500'
-    } ${className}`}
+          ? 'text-blue-600 border-blue-600 hover:bg-blue-50 focus:ring-blue-500'
+          : 'text-blue-600 border-blue-600 hover:bg-blue-50 focus:ring-blue-500'
+      } ${className}`}
     {...props}
   >
     {children}
@@ -76,9 +75,12 @@ export default function AdminDashboard() {
     lastName: '',
     email: '',
     specialty: '',
+    // combined role selector: '', 'head', 'resident', 'junior'
+    combinedRole: '',
     licenseNumber: '',
     phoneNumber: '',
-    password: ''
+    password: '',
+    departmentId: ''
   });
   const [adminData, setAdminData] = useState({
     firstName: '',
@@ -94,6 +96,27 @@ export default function AdminDashboard() {
   const [doctorOverview, setDoctorOverview] = useState([]);
   const [patientOverview, setPatientOverview] = useState([]);
   const [hospitalCapacity] = useState(10000);
+  const [doctorsAll, setDoctorsAll] = useState([]);
+  const [meetingForm, setMeetingForm] = useState({ title: '', info: '', doctorIds: [], date: '', time: '' });
+  const [upcomingMeetings, setUpcomingMeetings] = useState([]);
+  const [rolesSummary, setRolesSummary] = useState(null);
+  const [departments, setDepartments] = useState([]);
+  const [showAddDept, setShowAddDept] = useState(false);
+  const [newDept, setNewDept] = useState({ name: '', code: '', description: '', specialtiesText: '' });
+  const [headDoctors, setHeadDoctors] = useState([]);
+  const [headsLoading, setHeadsLoading] = useState(false);
+  const [supervisorId, setSupervisorId] = useState('');
+  const [staffData, setStaffData] = useState({
+    role: 'nurse',
+    firstName: '',
+    lastName: '',
+    email: '',
+    password: '',
+    phoneNumber: '',
+    specialty: '', // for lab_technician
+    modality: '',   // for radiologist
+    departmentId: '' // for nurse
+  });
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -102,7 +125,33 @@ export default function AdminDashboard() {
     fetchTotalPatients();
     fetchDoctorOverview();
     fetchPatientOverview();
+    fetchDoctorsAll();
+    fetchUpcomingMeetings();
+    fetchRolesSummary();
+    fetchDepartments();
   }, []);
+
+  // Fetch head doctors whenever role is a non-head selection and specialty is chosen
+  useEffect(() => {
+    const fetchHeads = async () => {
+      try {
+        if (!doctorData.combinedRole || doctorData.combinedRole === 'head') { setHeadDoctors([]); return; }
+        if (!doctorData.specialty) { setHeadDoctors([]); return; }
+        setHeadsLoading(true);
+        const token = localStorage.getItem('token');
+        if (!token) { setHeadsLoading(false); return; }
+        const res = await fetch(`http://localhost:5000/api/admin/head-doctors?specialty=${encodeURIComponent(doctorData.specialty)}`, {
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setHeadDoctors(data || []);
+        }
+      } catch (e) { /* noop */ }
+      finally { setHeadsLoading(false); }
+    };
+    fetchHeads();
+  }, [doctorData.combinedRole, doctorData.specialty]);
 
   const fetchAdminProfile = async () => {
     try {
@@ -126,6 +175,246 @@ export default function AdminDashboard() {
       }
     } catch (error) {
       console.error('Error fetching admin profile:', error);
+    }
+  };
+
+  const fetchDepartments = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) return;
+      const res = await fetch('http://localhost:5000/api/admin/departments', {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (res.ok) setDepartments(await res.json());
+    } catch { }
+  };
+
+  const createDepartment = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) { alert('Not authenticated'); return; }
+      if (!newDept.name || !newDept.code) { alert('Department name and code are required'); return; }
+      // Build specialties array: use specialtiesText (comma separated) plus pre-select current specialty if not present
+      let specs = [];
+      if (newDept.specialtiesText && newDept.specialtiesText.trim()) {
+        specs = newDept.specialtiesText.split(',').map(s => s.trim()).filter(Boolean);
+      }
+      if (doctorData.specialty && !specs.includes(doctorData.specialty)) {
+        specs.push(doctorData.specialty);
+      }
+      const res = await fetch('http://localhost:5000/api/admin/departments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ name: newDept.name, code: newDept.code, description: newDept.description, specialties: specs })
+      });
+      if (res.ok) {
+        setNewDept({ name: '', code: '', description: '', specialtiesText: '' });
+        setShowAddDept(false);
+        await fetchDepartments();
+        alert('Department created');
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert(err.error || 'Failed to create department');
+      }
+    } catch {
+      alert('Network error creating department');
+    }
+  };
+
+  const renderAddStaff = () => {
+    const handleInputChange = (e) => {
+      const { name, value } = e.target;
+      setStaffData(prev => ({ ...prev, [name]: value }));
+    };
+
+    const handleSubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const token = localStorage.getItem('token');
+        if (!token) {
+          alert('You are not authenticated. Please log in.');
+          return;
+        }
+        if (staffData.role === 'nurse' && !staffData.departmentId) {
+          alert('Please select a Department for the nurse.');
+          return;
+        }
+        const response = await fetch('http://localhost:5000/api/admin/staff', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify(staffData)
+        });
+        if (response.ok) {
+          alert('Staff member added successfully');
+          setStaffData({
+            role: 'nurse',
+            firstName: '',
+            lastName: '',
+            email: '',
+            password: '',
+            phoneNumber: '',
+            specialty: '',
+            modality: '',
+            departmentId: ''
+          });
+          fetchRolesSummary();
+        } else if (response.status === 401) {
+          alert('Your session has expired. Please log in again.');
+        } else {
+          const errorData = await response.json();
+          alert(`Error: ${errorData.error}`);
+        }
+      } catch (error) {
+        alert('An error occurred. Please try again.');
+      }
+    };
+
+    const roleSpecificFields = () => {
+      if (staffData.role === 'lab_technician') {
+        return (
+          <div className="space-y-2">
+            <Label htmlFor="specialty">Lab Specialty</Label>
+            <Input id="specialty" name="specialty" value={staffData.specialty} onChange={handleInputChange} placeholder="pathology/biochem/micro" />
+          </div>
+        );
+      }
+      if (staffData.role === 'radiologist') {
+        return (
+          <div className="space-y-2">
+            <Label htmlFor="modality">Modality</Label>
+            <Select id="modality" name="modality" value={staffData.modality} onChange={handleInputChange}>
+              <option value="">Select modality</option>
+              <option value="xray">X-Ray</option>
+              <option value="ct">CT</option>
+              <option value="mri">MRI</option>
+              <option value="ultrasound">Ultrasound</option>
+              <option value="nuclear">Nuclear</option>
+              <option value="interventional">Interventional</option>
+            </Select>
+          </div>
+        );
+      }
+      if (staffData.role === 'nurse') {
+        return (
+          <div className="space-y-2">
+            <Label htmlFor="departmentId">Department</Label>
+            {departments.length > 0 ? (
+              <Select id="departmentId" name="departmentId" value={staffData.departmentId} onChange={handleInputChange} required>
+                <option value="">Select department</option>
+                {departments.map(d => (
+                  <option key={d._id} value={d._id}>{d.name}</option>
+                ))}
+              </Select>
+            ) : (
+              <>
+                <p className="text-xs text-gray-500">No departments found. Create one in Manage Departments, or paste a Department ID, or click Seed Defaults:</p>
+                <div className="flex items-center gap-2">
+                  <Input id="departmentId" name="departmentId" value={staffData.departmentId} onChange={handleInputChange} placeholder="Department ObjectId" />
+                  <button
+                    type="button"
+                    className="text-xs px-2 py-1 border rounded"
+                    onClick={async () => {
+                      try {
+                        const token = localStorage.getItem('token');
+                        if (!token) { alert('Not authenticated'); return; }
+                        const res = await fetch('http://localhost:5000/api/admin/departments/seed-defaults', {
+                          method: 'POST',
+                          headers: { 'Authorization': `Bearer ${token}` }
+                        });
+                        if (res.ok) {
+                          const data = await res.json();
+                          alert('Seeded default departments');
+                          // refresh department list
+                          const r2 = await fetch('http://localhost:5000/api/admin/departments', { headers: { 'Authorization': `Bearer ${token}` } });
+                          if (r2.ok) {
+                            const list = await r2.json();
+                            // update dropdown immediately
+                            // setDepartments is available in component scope
+                            setDepartments(list || []);
+                          }
+                        } else {
+                          const e = await res.json().catch(() => ({}));
+                          alert(e.error || 'Failed to seed');
+                        }
+                      } catch (e) {
+                        alert('Network error seeding');
+                      }
+                    }}
+                  >Seed Defaults</button>
+                </div>
+              </>
+            )}
+          </div>
+        );
+      }
+      return null;
+    };
+
+    return (
+      <Card className="w-full max-w-2xl mx-auto">
+        <CardHeader>
+          <CardTitle>Add Staff</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="role">Role</Label>
+              <Select id="role" name="role" value={staffData.role} onChange={handleInputChange} required>
+                <option value="nurse">Nurse</option>
+                <option value="pharmacist">Pharmacist</option>
+                <option value="lab_technician">Lab Technician</option>
+                <option value="radiologist">Radiologist</option>
+                <option value="receptionist">Receptionist</option>
+              </Select>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="firstName">First Name</Label>
+                <Input id="firstName" name="firstName" value={staffData.firstName} onChange={handleInputChange} required />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="lastName">Last Name</Label>
+                <Input id="lastName" name="lastName" value={staffData.lastName} onChange={handleInputChange} required />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="email">Email</Label>
+              <Input id="email" name="email" type="email" value={staffData.email} onChange={handleInputChange} required />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="phoneNumber">Phone Number</Label>
+              <Input id="phoneNumber" name="phoneNumber" type="tel" value={staffData.phoneNumber} onChange={handleInputChange} />
+            </div>
+            {roleSpecificFields()}
+            <div className="space-y-2">
+              <Label htmlFor="password">Password</Label>
+              <Input id="password" name="password" type="password" value={staffData.password} onChange={handleInputChange} required />
+            </div>
+            <Button type="submit" className="ml-auto">Add Staff</Button>
+          </form>
+        </CardContent>
+      </Card>
+    );
+  };
+
+  const fetchRolesSummary = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) return;
+      const response = await fetch('http://localhost:5000/api/admin/roles/summary', {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setRolesSummary(data);
+      } else {
+        console.error('Failed to fetch roles summary');
+      }
+    } catch (error) {
+      console.error('Error fetching roles summary:', error);
     }
   };
 
@@ -217,6 +506,42 @@ export default function AdminDashboard() {
     }
   };
 
+  const fetchDoctorsAll = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) return;
+      const response = await fetch('http://localhost:5000/api/doctor/all', {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setDoctorsAll(data);
+      } else {
+        console.error('Failed to fetch doctors list');
+      }
+    } catch (error) {
+      console.error('Error fetching doctors list:', error);
+    }
+  };
+
+  const fetchUpcomingMeetings = async () => {
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) return;
+      const response = await fetch('http://localhost:5000/api/admin/meetings/upcoming', {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setUpcomingMeetings(data);
+      } else {
+        console.error('Failed to fetch upcoming meetings');
+      }
+    } catch (error) {
+      console.error('Error fetching upcoming meetings:', error);
+    }
+  };
+
   const renderDashboard = () => {
     const occupancyRate = ((totalPatients / hospitalCapacity) * 100).toFixed(2);
     return (
@@ -250,6 +575,55 @@ export default function AdminDashboard() {
             </CardContent>
           </Card>
         </div>
+        {rolesSummary && (
+          <div className="mt-6 grid grid-cols-1 md:grid-cols-5 gap-6">
+            <Card>
+              <CardHeader icon={Users}>
+                <CardTitle className="text-sm font-medium">Nurses</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{rolesSummary.nurses ?? 0}</div>
+                <p className="text-xs text-gray-500">Registered nurses</p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader icon={Users}>
+                <CardTitle className="text-sm font-medium">Pharmacists</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{rolesSummary.pharmacists ?? 0}</div>
+                <p className="text-xs text-gray-500">Pharmacy staff</p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader icon={Users}>
+                <CardTitle className="text-sm font-medium">Lab Technicians</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{rolesSummary.lab_technicians ?? 0}</div>
+                <p className="text-xs text-gray-500">Diagnostics staff</p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader icon={Users}>
+                <CardTitle className="text-sm font-medium">Radiologists</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{rolesSummary.radiologists ?? 0}</div>
+                <p className="text-xs text-gray-500">Imaging specialists</p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader icon={Users}>
+                <CardTitle className="text-sm font-medium">Receptionists</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{rolesSummary.receptionists ?? 0}</div>
+                <p className="text-xs text-gray-500">Front desk</p>
+              </CardContent>
+            </Card>
+          </div>
+        )}
         <div className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-6">
           <Card>
             <CardHeader icon={Stethoscope}>
@@ -260,8 +634,8 @@ export default function AdminDashboard() {
               <p className="text-xs text-gray-500">Total doctors on staff</p>
             </CardContent>
             <CardFooter className="p-2">
-              <Button 
-                variant="ghost" 
+              <Button
+                variant="ghost"
                 className="w-full text-sm text-gray-500 hover:text-gray-900 transition-colors"
                 onClick={() => setShowDoctors(!showDoctors)}
               >
@@ -292,8 +666,8 @@ export default function AdminDashboard() {
               <p className="text-xs text-gray-500">Total admitted patients</p>
             </CardContent>
             <CardFooter className="p-2">
-              <Button 
-                variant="ghost" 
+              <Button
+                variant="ghost"
                 className="w-full text-sm text-gray-500 hover:text-gray-900 transition-colors"
                 onClick={() => setShowPatients(!showPatients)}
               >
@@ -343,18 +717,43 @@ export default function AdminDashboard() {
             </CardHeader>
             <CardContent>
               <ul className="space-y-2">
-                <li className="flex items-center space-x-2">
-                  <Calendar className="h-4 w-4 text-blue-600" />
-                  <span>Staff performance review - Next week</span>
-                </li>
-                <li className="flex items-center space-x-2">
-                  <FileText className="h-4 w-4 text-blue-600" />
-                  <span>Update hospital policies - Due in 3 days</span>
-                </li>
-                <li className="flex items-center space-x-2">
-                  <Users className="h-4 w-4 text-blue-600" />
-                  <span>Department heads meeting - Tomorrow, 10:00 AM</span>
-                </li>
+                {(() => {
+                  const newMeetings = upcomingMeetings.filter(m => m.isNew);
+                  const oldMeetings = upcomingMeetings.filter(m => !m.isNew);
+                  if (newMeetings.length > 0) {
+                    return newMeetings.map(m => (
+                      <li key={m._id} className="flex items-start justify-between space-x-2 border-t pt-2">
+                        <div className="flex items-start space-x-2">
+                          <Calendar className="h-4 w-4 text-blue-600 mt-0.5" />
+                          <div>
+                            <p className="text-sm font-medium">{m.title} <span className="ml-2 inline-block text-xs text-white bg-green-600 rounded px-2 py-0.5">New</span></p>
+                            <p className="text-xs text-gray-600">{m.info}</p>
+                            <p className="text-xs text-gray-500">{new Date(m.date).toLocaleDateString()} at {m.time}</p>
+                            <p className="text-xs text-gray-500">Doctors: {m.doctors.map(d => `Dr. ${d.firstName} ${d.lastName}`).join(', ')}</p>
+                          </div>
+                        </div>
+                      </li>
+                    ));
+                  }
+                  // No new meetings: show the single most recent old meeting (if any)
+                  if (oldMeetings.length > 0) {
+                    const m = oldMeetings[0];
+                    return (
+                      <li key={m._id} className="flex items-start justify-between space-x-2 border-t pt-2">
+                        <div className="flex items-start space-x-2">
+                          <Calendar className="h-4 w-4 text-blue-600 mt-0.5" />
+                          <div>
+                            <p className="text-sm font-medium">{m.title}</p>
+                            <p className="text-xs text-gray-600">{m.info}</p>
+                            <p className="text-xs text-gray-500">{new Date(m.date).toLocaleDateString()} at {m.time}</p>
+                            <p className="text-xs text-gray-500">Doctors: {m.doctors.map(d => `Dr. ${d.firstName} ${d.lastName}`).join(', ')}</p>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  }
+                  return <li className="text-sm text-gray-500">No upcoming tasks</li>;
+                })()}
               </ul>
             </CardContent>
           </Card>
@@ -475,13 +874,38 @@ export default function AdminDashboard() {
           alert('You are not authenticated. Please log in.');
           return;
         }
+        if (!doctorData.combinedRole) {
+          alert('Please select a Doctor Role.');
+          return;
+        }
+        const isHead = doctorData.combinedRole === 'head';
+        if (!isHead) {
+          if (!supervisorId) {
+            alert('Please select a Head Doctor supervisor.');
+            return;
+          }
+        }
+        const payload = {
+          firstName: doctorData.firstName,
+          lastName: doctorData.lastName,
+          email: doctorData.email,
+          specialty: doctorData.specialty,
+          // For head, keep a valid doctorRole for schema (default to 'consultant')
+          doctorRole: isHead ? 'consultant' : doctorData.combinedRole,
+          licenseNumber: doctorData.licenseNumber,
+          phoneNumber: doctorData.phoneNumber,
+          password: doctorData.password,
+          ...(isHead
+            ? { tier: 'head', ...(doctorData.departmentId ? { departmentId: doctorData.departmentId } : {}) }
+            : { tier: 'none', supervisorId: supervisorId })
+        };
         const response = await fetch('http://localhost:5000/api/admin/add-doctor', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${token}`
           },
-          body: JSON.stringify(doctorData)
+          body: JSON.stringify(payload)
         });
         if (response.ok) {
           alert('Doctor added successfully');
@@ -490,10 +914,13 @@ export default function AdminDashboard() {
             lastName: '',
             email: '',
             specialty: '',
+            combinedRole: '',
             licenseNumber: '',
             phoneNumber: '',
-            password: ''
+            password: '',
+            departmentId: ''
           });
+          setSupervisorId('');
         } else if (response.status === 401) {
           alert('Your session has expired. Please log in again.');
           // Redirect to login page or handle re-authentication
@@ -531,13 +958,59 @@ export default function AdminDashboard() {
               <Label htmlFor="specialty">Specialty</Label>
               <Select id="specialty" name="specialty" value={doctorData.specialty} onChange={handleInputChange} required>
                 <option value="">Choose a specialty</option>
+                <option value="general_medicine">General Medicine (General Physician)</option>
+                <option value="general_surgery">General Surgery (GS)</option>
+                <option value="family_medicine">Family Medicine</option>
+                <option value="internal_medicine">Internal Medicine</option>
+                <option value="pediatrics">Pediatrics</option>
                 <option value="cardiology">Cardiology</option>
                 <option value="neurology">Neurology</option>
-                <option value="pediatrics">Pediatrics</option>
-                <option value="oncology">Oncology</option>
                 <option value="orthopedics">Orthopedics</option>
+                <option value="obstetrics_gynecology">Obstetrics & Gynecology</option>
+                <option value="dermatology">Dermatology</option>
+                <option value="ent">ENT (Otolaryngology)</option>
+                <option value="ophthalmology">Ophthalmology</option>
+                <option value="psychiatry">Psychiatry</option>
+                <option value="pulmonology">Pulmonology</option>
+                <option value="gastroenterology">Gastroenterology</option>
+                <option value="nephrology">Nephrology</option>
+                <option value="endocrinology">Endocrinology</option>
+                <option value="rheumatology">Rheumatology</option>
+                <option value="emergency_medicine">Emergency Medicine</option>
+                <option value="anesthesiology">Anesthesiology</option>
+                <option value="oncology">Oncology</option>
               </Select>
+              <p className="text-xs text-gray-500">Includes General roles for common fever, cold, etc.</p>
             </div>
+            <div className="space-y-2">
+              <Label htmlFor="combinedRole">Doctor Role</Label>
+              <Select id="combinedRole" name="combinedRole" value={doctorData.combinedRole} onChange={handleInputChange} required>
+                <option value="">Select role</option>
+                <option value="head">Head Doctor</option>
+                <option value="resident">Resident</option>
+                <option value="junior">Junior</option>
+              </Select>
+              <p className="text-xs text-gray-500">Choose "Head Doctor" if this doctor leads a department.</p>
+            </div>
+            {doctorData.combinedRole && doctorData.combinedRole !== 'head' && (
+              <div className="space-y-2">
+                <Label htmlFor="supervisorId">Head Doctor (Supervisor)</Label>
+                <select id="supervisorId" className="mt-1 block w-full border rounded px-2 py-2" value={supervisorId} onChange={e => setSupervisorId(e.target.value)} required>
+                  <option value="">Select head doctor</option>
+                  {headsLoading ? (
+                    <option disabled>Loading...</option>
+                  ) : (
+                    headDoctors.map(h => (
+                      <option key={h._id} value={h._id}>Dr. {h.firstName} {h.lastName} — {h.specialty}</option>
+                    ))
+                  )}
+                </select>
+                {(!headsLoading && headDoctors.length === 0 && doctorData.specialty) && (
+                  <p className="text-xs text-red-600">No head doctors found for this specialty. Create a head first.</p>
+                )}
+              </div>
+            )}
+            {/* Department selector removed per request; head doctors can be created without selecting a department. */}
             <div className="space-y-2">
               <Label htmlFor="licenseNumber">License Number</Label>
               <Input id="licenseNumber" name="licenseNumber" value={doctorData.licenseNumber} onChange={handleInputChange} required />
@@ -748,6 +1221,26 @@ export default function AdminDashboard() {
               Add Admin
             </Button>
           </li>
+          <li>
+            <Button
+              variant={activeTab === 'Add Staff' ? "outline" : "ghost"}
+              className={`hover:bg-white hover:text-blue-600 ${activeTab === 'Add Staff' ? 'bg-white text-blue-600' : 'text-white'}`}
+              onClick={() => setActiveTab('Add Staff')}
+            >
+              <Users className="w-4 h-4 mr-2" />
+              Add Staff
+            </Button>
+          </li>
+          <li>
+            <Button
+              variant="ghost"
+              className="hover:bg-white hover:text-blue-600 text-white"
+              onClick={() => navigate('/admin/manage')}
+            >
+              <Calendar className="w-4 h-4 mr-2" />
+              Manage
+            </Button>
+          </li>
         </ul>
       </nav>
       <main className="container mx-auto px-4 py-8">
@@ -756,6 +1249,7 @@ export default function AdminDashboard() {
         {activeTab === 'Profile' && renderProfile()}
         {activeTab === 'Add Doctor' && renderAddDoctor()}
         {activeTab === 'Add Admin' && renderAddAdmin()}
+        {activeTab === 'Add Staff' && renderAddStaff()}
       </main>
     </div>
   );

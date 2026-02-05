@@ -14,6 +14,11 @@ const Login = () => {
     { id: 'admin', label: 'Admin', icon: Shield },
     { id: 'patient', label: 'Patient', icon: User },
     { id: 'doctor', label: 'Doctor', icon: Stethoscope },
+    { id: 'nurse', label: 'Nurse', icon: User },
+    { id: 'pharmacist', label: 'Pharmacist', icon: User },
+    { id: 'lab_technician', label: 'Lab Technician', icon: User },
+    { id: 'radiologist', label: 'Radiologist', icon: User },
+    { id: 'receptionist', label: 'Receptionist', icon: User },
   ];
 
   const handleSubmit = async (e) => {
@@ -36,15 +41,41 @@ const Login = () => {
           navigate('/admin');
         } else if (data.role === 'doctor') {
           navigate('/doctor');
-        } else {
+        } else if (data.role === 'patient') {
           navigate('/patient');
+        } else if (data.role === 'nurse') {
+          navigate('/nurse');
+        } else if (data.role === 'receptionist') {
+          navigate('/receptionist');
+        } else if (data.role === 'data_entry') {
+          navigate('/data-entry');
+        } else if (data.role === 'pharmacist') {
+          navigate('/pharmacist');
+        } else if (data.role === 'lab_technician') {
+          navigate('/lab-tech');
+        } else if (data.role === 'radiologist') {
+          navigate('/radiology');
+        } else {
+          // For other staff roles without dedicated dashboards yet
+          navigate('/');
         }
       } else {
-        const errorData = await response.json();
-        setError(errorData.error);
+        // Try to parse JSON first; if that fails, fall back to text or status
+        let backendMessage = '';
+        try {
+          const errorData = await response.json();
+          backendMessage = errorData?.error || JSON.stringify(errorData);
+        } catch (_) {
+          try {
+            backendMessage = await response.text();
+          } catch (_) {
+            backendMessage = '';
+          }
+        }
+        setError(backendMessage || `Login failed (HTTP ${response.status}).`);
       }
     } catch (error) {
-      setError('An error occurred. Please try again.');
+      setError('Unable to reach server. Please ensure the backend is running on http://localhost:5000 and try again.');
     }
   };
 
@@ -56,19 +87,18 @@ const Login = () => {
           <p className="text-center text-blue-100 mt-1">Access your account</p>
         </div>
         <div className="p-6">
-          <div className="flex bg-blue-100 rounded-lg p-1 mb-6">
-            {roles.map((role) => (
-              <button
-                key={role.id}
-                onClick={() => setSelectedRole(role.id)}
-                className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-md transition-colors ${
-                  selectedRole === role.id ? 'bg-blue-600 text-white' : 'text-blue-600'
-                }`}
-              >
-                <role.icon size={16} />
-                <span>{role.label}</span>
-              </button>
-            ))}
+          <div className="mb-6">
+            <label htmlFor="role" className="block text-lg font-medium text-gray-700 mb-1 text-left">Role</label>
+            <select
+              id="role"
+              value={selectedRole}
+              onChange={(e) => setSelectedRole(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+            >
+              {roles.map((role) => (
+                <option key={role.id} value={role.id}>{role.label}</option>
+              ))}
+            </select>
           </div>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
